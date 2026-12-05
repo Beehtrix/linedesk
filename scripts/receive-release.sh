@@ -27,8 +27,11 @@
 #    signature. So neither the GitHub token nor a broken-into machine that can push or run workflows releases alone.
 #    The guard's own messages (the approval link, who approved) go only to deploy.log, never back to the caller: the
 #    deploy job's log is public.
-#    A 24-hour OK (the maintainer ticked "and the releases of the next 24 hours" on the guard's page):
-#    within it the guard's root signs this release under it without a new tap; the voice servers check both signatures.
+#    A 24-hour OK (the maintainer ticked "and the releases of the next 24 hours" on the guard's page) counts only
+#    forward: the guard names the commits its open 24-hour OKs approved (grant-bases), and this release must contain
+#    one (git merge-base --is-ancestor, checked here); a rollback needs a tap. Then the guard's root mails the
+#    release at once, holds it 12 minutes (End now stops it: refused) and signs it under that OK without a new tap;
+#    the voice servers check both signatures.
 #    No guard installed (/usr/local/lib/linedesk-guard/guard and /etc/linedesk-guard/config.json): refused.
 # Tags are not signed today; once they are, add `git verify-tag` after step 2.
 # Anything else is refused (exit 2) and logged in deploy.log. Exit codes of scripts/deploy.sh pass through (75, 76).
@@ -225,6 +228,19 @@ release_summary() {
   fi
 }
 
+# Prints the commit of an open 24-hour OK that the release commit $1 contains (only forward), or nothing. The guard
+# reads the open OKs as root; each line must be a full commit id, else it is skipped.
+grant_base() {
+  local commit=$1 base
+  while read -r base; do
+    [[ "$base" =~ $SHA_PATTERN ]] || continue
+    if git --git-dir="$GIT_DIR_RELEASE" merge-base --is-ancestor "$base" "$commit" 2>/dev/null; then
+      echo "$base"
+      return
+    fi
+  done < <("$GUARD" grant-bases 2>>"$LOG" || true)
+}
+
 # Step 5: a person's OK for this tag and commit, or refuse. The app server asks and waits; a voice server (its guard
 # config has "mode": "verify") checks the OK the deploy job brought from the app server.
 require_approval() {
@@ -238,8 +254,15 @@ require_approval() {
     log "$TAG has a passkey OK (checked here)"
     return
   fi
-  log "$TAG needs a passkey OK (an open 24-hour OK counts; else it waits up to 30 minutes; mail to the maintainers)"
-  line=$({ release_summary "$commit" || true; } | "$GUARD" release-approval "$TAG" "$commit" 2>>"$LOG") ||
+  local base args=()
+  base=$(grant_base "$commit")
+  if [ -n "$base" ]; then
+    # Only into deploy.log: whether a 24-hour OK is open is the guard's business, not the public job log's.
+    echo "[release $(date -Is)] $TAG contains $base of an open 24-hour OK: mailed and held before it counts" >>"$LOG"
+    args=(--grant-base "$base")
+  fi
+  log "$TAG needs a passkey OK (it waits up to 30 minutes; mail to the maintainers)"
+  line=$({ release_summary "$commit" || true; } | "$GUARD" release-approval ${args[@]+"${args[@]}"} "$TAG" "$commit" 2>>"$LOG") ||
     refuse "no passkey OK for $TAG"
   [[ "$line" =~ ^LINEDESK-APPROVAL\ [A-Za-z0-9_-]+$ ]] || refuse "the guard gave no OK for $TAG"
   echo "$line" # for the deploy job: it passes it on to the voice servers
