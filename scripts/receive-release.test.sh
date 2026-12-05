@@ -199,6 +199,22 @@ granted() { # <bases...>: runs require_approval for the release $on_prod; prints
 [ "$(granted "$dev_only" "$v1_0_0")" = "$v1_0_0" ] &&
   pass "one of several open OKs that the release contains" || fail "several OKs"
 [ -z "$(granted)" ] && pass "no open 24-hour OK: a tap is needed" || fail "no OK"
+# A rollback in disguise: a new commit on top of the approved one (so it contains it) with older files from main.
+v1_tree=$(git --git-dir="$repo" rev-parse 'v1.0.0^{tree}')
+disguised=$(git --git-dir="$repo" commit-tree "$v1_tree" -p "$on_prod" -m 'old files on top')
+granted_for() { # <release commit> <bases...>
+  local release=$1
+  shift
+  rm -f "$tmp/granted"
+  printf '%s\n' "$@" >"$tmp/bases"
+  GUARD=$tmp/guard GUARD_CONFIG=$tmp/server.json TAG=v1.0.0 APPROVAL='' require_approval "$release" >/dev/null 2>&1
+  cat "$tmp/granted" 2>/dev/null
+}
+[ -z "$(granted_for "$disguised" "$on_prod")" ] &&
+  pass "older files from main on top of the approved commit: a tap is needed" || fail "rollback in disguise"
+[ "$(granted_for "$on_prod" "$v1_0_0")" = "$v1_0_0" ] &&
+  pass "newer files from main on top of the approved commit: the OK may count" || fail "forward files"
+rm -f "$tmp/bases"
 expect refused "no open 24-hour OK and no tap: refused" approve "$tmp/guard" "$tmp/server.json" v1.0.0 ""
 LOG=$tmp/grant.log
 : >"$tmp/grant.log"

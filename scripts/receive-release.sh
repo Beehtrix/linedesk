@@ -29,8 +29,9 @@
 #    deploy job's log is public.
 #    A 24-hour OK (the maintainer ticked "and the releases of the next 24 hours" on the guard's page) counts only
 #    forward: the guard names the commits its open 24-hour OKs approved (grant-bases), and this release must contain
-#    one (git merge-base --is-ancestor, checked here); a rollback needs a tap. Then the guard's root mails the
-#    release at once, holds it 12 minutes (End now stops it: refused) and signs it under that OK without a new tap;
+#    one, and its files must come from a main commit that contains the one the approved files came from (git
+#    merge-base --is-ancestor, checked here); a rollback needs a tap. Then the guard's root mails the release at
+#    once, holds it 12 minutes after the mail is out (End now stops it: refused) and signs it under that OK;
 #    the voice servers check both signatures.
 #    No guard installed (/usr/local/lib/linedesk-guard/guard and /etc/linedesk-guard/config.json): refused.
 # Tags are not signed today; once they are, add `git verify-tag` after step 2.
@@ -228,13 +229,30 @@ release_summary() {
   fi
 }
 
-# Prints the commit of an open 24-hour OK that the release commit $1 contains (only forward), or nothing. The guard
-# reads the open OKs as root; each line must be a full commit id, else it is skipped.
+# Prints the commit on main with the same files as commit $2: the newest such commit ($1 = newest) or the oldest
+# ($1 = oldest); nothing when there is none. awk reads all of git log's output (see from_dev).
+dev_commit() {
+  local which=$1 tree
+  tree=$(git --git-dir="$GIT_DIR_RELEASE" rev-parse --verify --quiet "$2^{tree}") || return 0
+  git --git-dir="$GIT_DIR_RELEASE" log --format='%H %T' "refs/remotes/origin/$DEV_BRANCH" |
+    awk -v t="$tree" -v w="$which" '$2 == t { if (w == "oldest" || c == "") c = $1 } END { if (c != "") print c }'
+}
+
+# Prints the commit of an open 24-hour OK that the release commit $1 builds on (only forward), or nothing. The guard
+# reads the open OKs as root; each line must be a full commit id, else it is skipped. Forward twice: on production
+# the release commit contains the approved one, and on main the files of the release come from a commit that
+# contains the one the approved files came from. So a new commit on top of the approved one that brings back older
+# files from main (a rollback in disguise) needs a tap.
 grant_base() {
-  local commit=$1 base
+  local commit=$1 base rel_dev base_dev
+  rel_dev=$(dev_commit newest "$commit")
+  [ -n "$rel_dev" ] || return 0
   while read -r base; do
     [[ "$base" =~ $SHA_PATTERN ]] || continue
-    if git --git-dir="$GIT_DIR_RELEASE" merge-base --is-ancestor "$base" "$commit" 2>/dev/null; then
+    git --git-dir="$GIT_DIR_RELEASE" merge-base --is-ancestor "$base" "$commit" 2>/dev/null || continue
+    base_dev=$(dev_commit oldest "$base")
+    [ -n "$base_dev" ] || continue
+    if git --git-dir="$GIT_DIR_RELEASE" merge-base --is-ancestor "$base_dev" "$rel_dev" 2>/dev/null; then
       echo "$base"
       return
     fi
