@@ -37,8 +37,9 @@ describe('OpenAPI document', () => {
   })
 
   test('every action documents the 404 and 413 refusals, and the Rejection schema can carry a code', () => {
-    type RejectionSchema = { properties: Record<string, { type?: string; description?: string }> }
+    type RejectionSchema = { required?: string[]; properties: Record<string, { type?: string; description?: string }> }
     const rejectionSchema = doc.components.schemas.Rejection as unknown as RejectionSchema
+    expect(rejectionSchema.required).toEqual(['ok', 'error'])
     expect(rejectionSchema.properties.code).toMatchObject({ type: 'string' })
     expect(rejectionSchema.properties.code?.description).toBeTruthy()
 
