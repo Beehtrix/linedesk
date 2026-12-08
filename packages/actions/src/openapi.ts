@@ -31,7 +31,19 @@ const ok: JsonSchema = {
     data: { type: 'object', description: 'What the action returns besides rows (for example the free slots).' },
   },
 }
-const rejection: JsonSchema = { type: 'object', required: ['ok', 'error'], properties: { ok: { const: false }, error: { type: 'string' } } }
+const rejection: JsonSchema = {
+  type: 'object',
+  required: ['ok', 'error'],
+  properties: {
+    ok: { const: false },
+    error: { type: 'string' },
+    code: {
+      type: 'string',
+      description:
+        'A stable code for clients, when the refusal has one: `forbidden`, `not_found`, `feedback_rate_limited`, and so on. Use `error` when it is missing.',
+    },
+  },
+}
 const errorResponse = (description: string) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/Rejection' } } } })
 
 /** The action's input as JSON Schema; parts Zod cannot express (transforms) become `{}`. */
@@ -57,7 +69,9 @@ function operation(def: ActionDef) {
       400: errorResponse('The request body is not valid JSON.'),
       401: unauthorized,
       403: errorResponse("The key's role lacks the permission."),
+      404: errorResponse('No action has this name, or the action refused because the thing it names does not exist.'),
       409: errorResponse('Refused, for example the call does not exist in this workspace.'),
+      413: errorResponse('The request body is larger than the server accepts.'),
       422: errorResponse('The input does not match the schema.'),
       429: errorResponse('Rate limited; see the retry-after header.'),
     },

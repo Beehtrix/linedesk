@@ -36,6 +36,23 @@ describe('OpenAPI document', () => {
     expect(doc.servers).toEqual([{ url: 'https://app.example.com' }])
   })
 
+  test('every action documents the 404 and 413 refusals, and the Rejection schema can carry a code', () => {
+    type RejectionSchema = { properties: Record<string, { type?: string; description?: string }> }
+    const rejectionSchema = doc.components.schemas.Rejection as unknown as RejectionSchema
+    expect(rejectionSchema.properties.code).toMatchObject({ type: 'string' })
+    expect(rejectionSchema.properties.code?.description).toBeTruthy()
+
+    for (const [path, item] of Object.entries(doc.paths)) {
+      if (!path.startsWith('/v1/actions/')) continue
+      type Operation = { responses: Record<string, { content: { 'application/json': { schema: unknown } } }> }
+      const responses = (item as unknown as { post: Operation }).post.responses
+      for (const status of ['404', '413']) {
+        expect(responses, `${path} ${status}`).toHaveProperty(status)
+        expect(responses[status]?.content['application/json'].schema, `${path} ${status}`).toEqual({ $ref: '#/components/schemas/Rejection' })
+      }
+    }
+  })
+
   test("an assistant's three hooks are documented as webhooks: the caller asked about, a lookup, and the whole call", () => {
     type Props = { properties: Record<string, unknown> }
     const body = (hook: 'call_start' | 'during_call' | 'call_end') => doc.webhooks[hook].post.requestBody.content['application/json'].schema as Props
